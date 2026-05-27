@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Push-to-Talk Translator</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --speak-clr: #ff6b6b;
+      --listen-clr: #4fc3f7;
+      --bg: #0d0d1a;
+      --surface: #151528;
+      --border: #1e1e38;
+      --text: #e8e8f4;
+      --muted: #50506a;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 28px 20px 32px;
+      max-width: 460px;
+      margin: 0 auto;
+    }
+
+    /* ── Header ── */
+    header { text-align: center; }
+    header h1 { font-size: 21px; font-weight: 700; letter-spacing: -0.4px; }
+    header p  { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
+    /* ── Card ── */
+    .card {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 22px;
+      min-height: 230px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      position: relative;
+      gap: 14px;
+    }
+
+    /* recording badge */
+    .badge {
+      position: absolute;
+      top: 14px; right: 14px;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.9px;
+    }
+    .badge.show { display: flex; }
+    .badge-dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      animation: blink 0.85s ease-in-out infinite;
+    }
+    .badge.speak .badge-dot { background: var(--speak-clr); }
+    .badge.listen .badge-dot { background: var(--listen-clr); }
+    .badge.speak { color: var(--speak-clr); }
+    .badge.listen { color: var(--listen-clr); }
+
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.15; }
+    }
+
+    /* placeholder */
+    .hint {
+      color: var(--muted);
+      font-size: 15px;
+      line-height: 1.7;
+      text-align: center;
+    }
+    .hint strong { color: #6a6a90; font-weight: 600; }
+
+    /* transcript blocks */
+    .block { display: none; }
+    .block.show { display: block; }
+
+    .block-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 1.1px;
+      margin-bottom: 6px;
+    }
+    .block-text {
+      font-size: 17px;
+      line-height: 1.65;
+    }
+
+    .original .block-label { color: var(--muted); }
+    .original .block-text  { color: #9898b8; }
+
+    .translated .block-label { color: var(--listen-clr); }
+    .translated .block-text  { color: var(--text); font-size: 19px; font-weight: 500; }
+
+    .speak-label-color { color: var(--speak-clr) !important; }
+    .listen-label-color { color: var(--listen-clr) !important; }
+
+    .interim { color: #40405a; font-style: italic; }
+
+    .divider {
+      height: 1px;
+      background: var(--border);
+      display: none;
+    }
+    .divider.show { display: block; }
+
+    /* ── TTS toggle ── */
+    .tts-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .tts-toggle {
+      width: 36px; height: 20px;
+      background: var(--border);
+      border-radius: 10px;
+      position: relative;
+      cursor: pointer;
+      transition: background 0.2s;
+      border: none;
+      outline: none;
+      flex-shrink: 0;
+    }
+    .tts-toggle.on { background: var(--listen-clr); }
+    .tts-toggle::after {
+      content: '';
+      position: absolute;
+      top: 2px; left: 2px;
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.2s;
+    }
+    .tts-toggle.on::after { transform: translateX(16px); }
+
+    /* ── Status ── */
+    .status {
+      font-size: 13px;
+      color: var(--muted);
+      text-align: center;
+      min-height: 18px;
+    }
+    .status.translating { color: var(--listen-clr); }
+    .status.error       { color: var(--speak-clr); }
+    .status.recording   { color: var(--speak-clr); }
+
+    /* ── Buttons ── */
+    .buttons {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+
+    .ptt {
+      position: relative;
+      border: none;
+      border-radius: 20px;
+      padding: 26px 16px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      touch-action: none;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+      transition: transform 0.12s, box-shadow 0.12s;
+      overflow: hidden;
+    }
+
+    .ptt-speak {
+      background: linear-gradient(145deg, #ff6b6b, #c0392b);
+      box-shadow: 0 6px 28px rgba(255, 107, 107, 0.22);
+    }
+    .ptt-listen {
+      background: linear-gradient(145deg, #4fc3f7, #0277bd);
+      box-shadow: 0 6px 28px rgba(79, 195, 247, 0.22);
+    }
+
+    .ptt.pressed { transform: scale(0.94); }
+    .ptt-speak.pressed { box-shadow: 0 3px 14px rgba(255, 107, 107, 0.45); }
+    .ptt-listen.pressed { box-shadow: 0 3px 14px rgba(79, 195, 247, 0.45); }
+
+    /* pulse ring behind button while pressed */
+    .ptt::before {
+      content: '';
+      position: absolute;
+      inset: -4px;
+      border-radius: 24px;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+    .ptt-speak::before { box-shadow: 0 0 0 3px rgba(255,107,107,0.45); }
+    .ptt-listen::before { box-shadow: 0 0 0 3px rgba(79,195,247,0.45); }
+    .ptt.pressed::before { opacity: 1; }
+
+    .ptt-icon  { font-size: 38px; pointer-events: none; }
+    .ptt-label {
+      font-size: 15px; font-weight: 700;
+      color: #fff; text-transform: uppercase;
+      letter-spacing: 0.8px; pointer-events: none;
+    }
+    .ptt-hint {
+      font-size: 11px;
+      color: rgba(255,255,255,0.6);
+      pointer-events: none;
+    }
+
+    /* unsupported overlay */
+    .unsupported {
+      display: none;
+      text-align: center;
+      padding: 20px;
+      color: var(--speak-clr);
+      font-size: 14px;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>Push-to-Talk Translator</h1>
+    <p>Hindi &harr; English</p>
+  </header>
+
+  <div class="card" id="card">
+    <!-- recording badge -->
+    <div class="badge" id="badge">
+      <div class="badge-dot"></div>
+      <span id="badgeText">REC</span>
+    </div>
+
+    <!-- default hint -->
+    <p class="hint" id="hint">
+      Hold <strong>Speak</strong> to talk in Hindi<br>
+      Hold <strong>Listen</strong> to hear English
+    </p>
+
+    <!-- original speech -->
+    <div class="block original" id="origBlock">
+      <div class="block-label" id="origLabel">Original</div>
+      <div class="block-text"  id="origText"></div>
+    </div>
+
+    <div class="divider" id="divider"></div>
+
+    <!-- translation -->
+    <div class="block translated" id="transBlock">
+      <div class="block-label" id="transLabel">Translation</div>
+      <div class="block-text"  id="transText"></div>
+    </div>
+  </div>
+
+  <div class="tts-row">
+    <button class="tts-toggle" id="ttsToggle" title="Auto-speak translation"></button>
+    <span>Speak translation aloud</span>
+  </div>
+
+  <div class="status" id="status">Ready</div>
+
+  <div class="buttons">
+    <button class="ptt ptt-speak" id="speakBtn">
+      <span class="ptt-icon">🎤</span>
+      <span class="ptt-label">Speak</span>
+      <span class="ptt-hint">Hindi → English</span>
+    </button>
+    <button class="ptt ptt-listen" id="listenBtn">
+      <span class="ptt-icon">👂</span>
+      <span class="ptt-label">Listen</span>
+      <span class="ptt-hint">English → Hindi</span>
+    </button>
+  </div>
+
+  <div class="unsupported" id="unsupported">
+    ⚠️ Speech recognition requires Chrome or Edge.<br>
+    Please open this page in a Chromium-based browser.
+  </div>
+
+  <script>
+    /* ── Globals ── */
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition  = null;
+    let isHolding    = false;
+    let currentMode  = null;   // 'speak' | 'listen'
+    let accumulated  = '';
+    let ttsEnabled   = false;
+
+    /* ── DOM helpers ── */
+    const $  = id => document.getElementById(id);
+    const el = {
+      badge:      $('badge'),
+      badgeText:  $('badgeText'),
+      hint:       $('hint'),
+      origBlock:  $('origBlock'),
+      origLabel:  $('origLabel'),
+      origText:   $('origText'),
+      divider:    $('divider'),
+      transBlock: $('transBlock'),
+      transLabel: $('transLabel'),
+      transText:  $('transText'),
+      status:     $('status'),
+      speakBtn:   $('speakBtn'),
+      listenBtn:  $('listenBtn'),
+      ttsToggle:  $('ttsToggle'),
+    };
+
+    /* ── No support guard ── */
+    if (!SR) {
+      $('unsupported').style.display = 'block';
+      el.speakBtn.disabled = el.listenBtn.disabled = true;
+    }
+
+    /* ── TTS toggle ── */
+    el.ttsToggle.addEventListener('click', () => {
+      ttsEnabled = !ttsEnabled;
+      el.ttsToggle.classList.toggle('on', ttsEnabled);
+    });
+
+    /* ── UI helpers ── */
+    function setStatus(text, cls = '') {
+      el.status.textContent = text;
+      el.status.className   = 'status ' + cls;
+    }
+
+    function showBadge(mode) {
+      el.badge.className  = 'badge show ' + mode;
+      el.badgeText.textContent = mode === 'speak' ? 'Hindi' : 'English';
+    }
+
+    function hideBadge() { el.badge.className = 'badge'; }
+
+    function showInterim(text, mode) {
+      el.hint.style.display = 'none';
+      el.origBlock.className = 'block original show';
+      el.origLabel.className = 'block-label ' + (mode === 'speak' ? 'speak-label-color' : 'listen-label-color');
+      el.origLabel.textContent = mode === 'speak' ? 'You (Hindi)' : 'Them (English)';
+      el.origText.innerHTML  = `<span class="interim">${esc(text) || '&hellip;'}</span>`;
+      el.divider.className   = 'divider';
+      el.transBlock.className = 'block translated';
+    }
+
+    function showResult(original, translation, mode) {
+      el.hint.style.display   = 'none';
+      el.origBlock.className  = 'block original show';
+      el.origLabel.className  = 'block-label ' + (mode === 'speak' ? 'speak-label-color' : 'listen-label-color');
+      el.origLabel.textContent = mode === 'speak' ? 'You said (Hindi)' : 'They said (English)';
+      el.origText.textContent = original;
+
+      el.divider.className    = 'divider show';
+      el.transBlock.className = 'block translated show';
+      el.transLabel.textContent = mode === 'speak' ? 'English' : 'Hindi';
+      el.transText.textContent  = translation;
+    }
+
+    function esc(s) {
+      return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
+    /* ── Translation ── */
+    async function translate(text, from, to) {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${from}|${to}`;
+      const r   = await fetch(url);
+      const d   = await r.json();
+      if (d.responseStatus === 200) return d.responseData.translatedText;
+      throw new Error(d.responseDetails || 'Translation failed');
+    }
+
+    /* ── TTS ── */
+    function speak(text, lang) {
+      if (!ttsEnabled || !window.speechSynthesis) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = lang;
+      window.speechSynthesis.speak(u);
+    }
+
+    /* ── Process after release ── */
+    async function processRelease(mode) {
+      const text = accumulated.trim();
+      hideBadge();
+
+      if (!text) {
+        setStatus('No speech detected — try again.');
+        el.hint.style.display = '';
+        el.origBlock.className  = 'block original';
+        el.transBlock.className = 'block translated';
+        el.divider.className    = 'divider';
+        return;
+      }
+
+      setStatus('Translating…', 'translating');
+      try {
+        const [from, to, ttsLang] = mode === 'speak'
+          ? ['hi', 'en', 'en-US']
+          : ['en', 'hi', 'hi-IN'];
+
+        const translated = await translate(text, from, to);
+        showResult(text, translated, mode);
+        setStatus('');
+        speak(translated, ttsLang);
+      } catch (err) {
+        setStatus('Translation failed: ' + err.message, 'error');
+        showResult(text, '(translation error)', mode);
+      }
+    }
+
+    /* ── Speech recognition factory ── */
+    function makeRecognition(mode) {
+      const rec = new SR();
+      rec.lang            = mode === 'speak' ? 'hi-IN' : 'en-US';
+      rec.continuous      = true;
+      rec.interimResults  = true;
+      rec.maxAlternatives = 1;
+
+      rec.onresult = (event) => {
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          if (event.results[i].isFinal) {
+            accumulated += event.results[i][0].transcript + ' ';
+          } else {
+            interim += event.results[i][0].transcript;
+          }
+        }
+        showInterim((accumulated + interim).trim(), mode);
+      };
+
+      rec.onerror = (e) => {
+        if (e.error === 'aborted' || e.error === 'no-speech') return;
+        setStatus('Mic error: ' + e.error, 'error');
+        forceStop(mode);
+      };
+
+      rec.onend = () => {
+        // If still holding, restart to avoid the browser timeout
+        if (isHolding && currentMode === mode) {
+          try { rec.start(); } catch (_) {}
+        }
+        // Otherwise: stopPTT already called processRelease directly
+      };
+
+      return rec;
+    }
+
+    /* ── PTT core ── */
+    function startPTT(mode) {
+      if (!SR) return;
+      // If already recording something, clean up first
+      if (isHolding) forceStop(currentMode, /* silent */ true);
+
+      isHolding   = true;
+      currentMode = mode;
+      accumulated = '';
+
+      const btn = mode === 'speak' ? el.speakBtn : el.listenBtn;
+      btn.classList.add('pressed');
+
+      showBadge(mode);
+      showInterim('', mode);
+      setStatus(mode === 'speak' ? 'Speak in Hindi…' : 'Listening for English…', 'recording');
+
+      recognition = makeRecognition(mode);
+      try {
+        recognition.start();
+      } catch (err) {
+        setStatus('Could not access microphone: ' + err.message, 'error');
+        forceStop(mode, true);
+      }
+    }
+
+    function stopPTT(mode) {
+      if (!isHolding || currentMode !== mode) return;
+
+      isHolding   = false;
+      currentMode = null;
+
+      const btn = mode === 'speak' ? el.speakBtn : el.listenBtn;
+      btn.classList.remove('pressed');
+
+      setStatus('Processing…', 'translating');
+
+      // Detach onend so it doesn't restart, then stop
+      if (recognition) {
+        recognition.onend = null;
+        try { recognition.stop(); } catch (_) {}
+        recognition = null;
+      }
+
+      processRelease(mode);
+    }
+
+    function forceStop(mode, silent = false) {
+      isHolding   = false;
+      currentMode = null;
+      if (recognition) {
+        recognition.onend = null;
+        try { recognition.abort(); } catch (_) {}
+        recognition = null;
+      }
+      const btn = mode === 'speak' ? el.speakBtn : el.listenBtn;
+      btn.classList.remove('pressed');
+      hideBadge();
+      if (!silent) setStatus('');
+    }
+
+    /* ── Event wiring ── */
+    function wire(btnId, mode) {
+      const btn = $(btnId);
+
+      btn.addEventListener('mousedown',  (e) => { e.preventDefault(); startPTT(mode); });
+      btn.addEventListener('mouseup',    ()  => stopPTT(mode));
+      btn.addEventListener('mouseleave', ()  => { if (isHolding && currentMode === mode) stopPTT(mode); });
+
+      btn.addEventListener('touchstart',  (e) => { e.preventDefault(); startPTT(mode); }, { passive: false });
+      btn.addEventListener('touchend',    (e) => { e.preventDefault(); stopPTT(mode);  }, { passive: false });
+      btn.addEventListener('touchcancel', ()  => { if (isHolding && currentMode === mode) stopPTT(mode); });
+
+      btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
+
+    wire('speakBtn', 'speak');
+    wire('listenBtn', 'listen');
+  </script>
+</body>
+</html>
